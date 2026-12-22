@@ -220,13 +220,15 @@ void dstar_poll(void)
 
 // ---- transmit ----
 #include "txq.h"
-// The microphone reaches the encoder far under a D-STAR radio's level (measured on the air against a TH-D75 with the
-// mic setting at 7: 17 to 24 dB under, with the distance to the mic), and the encoder now codes the level it is given,
-// as DVSI's does. So the mic chain of the other digital modes (miclimit.h, header only), with more gain: +23 dB and
-// the peak limiter
+// The microphone reaches the encoder far under a D-STAR radio's level and duller (measured on the air against a
+// TH-D75 saying the same sentence, mic setting 7: 17 to 24 dB under with the distance to the mic, and a further 9 dB
+// under above 1.2 kHz), and the encoder now codes what it is given, as DVSI's does. So a treble lift, x[n] - x[n-1] / 2
+// (-6 dB at the bottom, +3.5 dB at the top), and the mic chain of the other digital modes (miclimit.h, header only)
+// with more gain: +32 dB and the peak limiter
 #include "mbe/miclimit.h"
 static miclimit_t mic_lim;
-#define MIC_GAIN_Q8 3616u	/* +23 dB */
+static int16_t mic_x1;
+#define MIC_GAIN_Q8 10192u	/* +32 dB */
 #define QN TXQ_N
 #define q txq		// shared with the other digital transmitters (txq.h)
 #define pend txpend
@@ -251,7 +253,7 @@ void dstartx_start_via(const char *my, const char *ur, const char *rpt1, const c
 	memset(txt_tx, 0, sizeof txt_tx); if (text) strncpy(txt_tx, text, 20);
 	q_head = q_tail = q_last = 0; p_head = p_tail = 0; a_head = a_tail = 0; seq = 0; tstate = 0; twant_end = 0; cycle = 0;
 	if (dvmem_owner != DV_DSTAR) dec_take();	// (EA7JRS: the decoder's half too, for after the transmission)
-	mbe2400_enc_init(&emem); miclimit_reset(&mic_lim, MIC_GAIN_Q8);
+	mbe2400_enc_init(&emem); miclimit_reset(&mic_lim, MIC_GAIN_Q8); mic_x1 = 0;
 	for (int k = 0; k < 64 * 2; k++) bit(!(k & 1));		// preamble 1010... (128 bits: the far end's squelch)
 	static const uint16_t fs = 0x7650;			// frame sync, 15 bits
 	for (int k = 14; k >= 0; k--) bit((fs >> k) & 1);
@@ -284,6 +286,7 @@ void dstartx_poll(void)
 		static int16_t pcm[MBE_FRAME_LEN];
 		for (int i = 0; i < MBE_FRAME_LEN; i++) pcm[i] = pend[(p_tail + (uint32_t)i) & 1023];
 		WX_SYNC(); p_tail += MBE_FRAME_LEN;
+		for (int i = 0; i < MBE_FRAME_LEN; i++) { int16_t x = pcm[i]; pcm[i] = (int16_t)(x - mic_x1 / 2); mic_x1 = x; }
 		miclimit_block(&mic_lim, MIC_GAIN_Q8, pcm, pcm, MBE_FRAME_LEN);
 		mbe2400_enc_frame(&emem, pcm, aq[a_head % 8]);
 		WX_SYNC(); a_head++;
