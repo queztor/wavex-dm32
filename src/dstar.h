@@ -7,7 +7,7 @@
 #pragma once
 #include <stdint.h>
 typedef struct { uint32_t superframes, voice, headers, bad_voice, rf_headers; uint8_t active, inverted;	// (EA7JRS: rf_headers: radio headers read at the start)
-		 char my[13], ur[9], rpt1[9], rpt2[9], text[21]; uint8_t flag1; } dstar_state_t;	// flag1: the header's first flag byte (0x40 through a repeater)
+		 char my[14], ur[9], rpt1[9], rpt2[9], text[21]; uint8_t flag1; } dstar_state_t;	// flag1: the header's first flag byte (0x40 through a repeater)
 extern dstar_state_t dstar;
 // frames (host tests too): the header's 660 air bits (LSB first per byte) and back
 void dstar_header_encode(const uint8_t hdr[41], uint8_t air[83]);	// hdr: 39 bytes + FCS (set by dstar_header_make)

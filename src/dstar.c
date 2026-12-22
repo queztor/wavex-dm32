@@ -93,12 +93,28 @@ static int chunk; static uint32_t lock_n;
 #define VQ3 24
 static uint8_t vq[VQ3][9]; static volatile uint32_t vq_h, vq_t;
 static uint32_t last_t;
+// The text message: its four blocks are taken only in order within one transmission and only on a confirmed signal,
+// and reach the inbox whole, under the callsign of the header heard in that transmission. They were kept from one
+// transmission to the next: a block of the new text among the old one's went to the inbox as a message of its own
+// (the old text half overwritten), under whichever callsign was heard last
+static char txt_new[20]; static uint8_t my_fresh, txt_ready;
+static int confirmed;
+static void txt_reset(void) { txt_have = 0; txt_ready = 0; my_fresh = 0; }
 static void hdr_apply(const uint8_t *h)	// a radio header's callsigns (from the slow data, or EA7JRS: from the air)
 {
-	memcpy(dstar.my, h + 27, 8); dstar.my[8] = ' '; memcpy(dstar.my + 9, h + 35, 4);
-	for (int i = 12; i > 0 && dstar.my[i] == ' '; i--) dstar.my[i] = 0;
+	char was[sizeof dstar.my]; memcpy(was, dstar.my, sizeof was);
+	// MY as D-STAR radios show it, "N0CALL/D75": the callsign without its padding, then the suffix when there is one.
+	// It was the 8 + 4 characters as sent with a space between ("N0CALL    D75"): the inbox's 11 characters cut the
+	// suffix short, and a suffix of four characters left the string without its end
+	int n = 8; while (n > 0 && h[27 + n - 1] == ' ') n--;
+	int m = 4; while (m > 0 && h[35 + m - 1] == ' ') m--;
+	memset(dstar.my, 0, sizeof dstar.my); memcpy(dstar.my, h + 27, (size_t)n);
+	if (m) { dstar.my[n] = '/'; memcpy(dstar.my + n + 1, h + 35, (size_t)m); }
+	if (!txt_ready && memcmp(was, dstar.my, sizeof was)) dstar.text[0] = 0;	// another station: not the last one's text under its call
 	memcpy(dstar.ur, h + 19, 8); dstar.ur[8] = 0; memcpy(dstar.rpt1, h + 11, 8); dstar.rpt1[8] = 0;
 	memcpy(dstar.rpt2, h + 3, 8); dstar.rpt2[8] = 0; dstar.flag1 = h[0];
+	my_fresh = 1;
+	if (txt_ready) { txt_ready = 0; if (inbox_add) inbox_add(IN_DSTAR, dstar.my, dstar.text); }
 }
 static void slow(const uint8_t *b, int fr)	// the slow data of frame fr (1..20): 5-byte blocks over two frames
 {
@@ -115,10 +131,16 @@ static void slow(const uint8_t *b, int fr)	// the slow data of frame fr (1..20):
 			hdr_apply(slow_hdr);
 			dstar.headers++; slow_have = 0;
 		}
-	} else if (type == 4 && n < 4) {	// the text message, 5 characters a block
-		for (int i = 0; i < 5; i++) dstar.text[5 * n + i] = (char)(blk[1 + i] >= 32 && blk[1 + i] < 127 ? blk[1 + i] : ' ');
-		dstar.text[20] = 0; txt_have |= (uint8_t)(1 << n);
-		if (txt_have == 0x0F && inbox_add) inbox_add(IN_DSTAR, dstar.my, dstar.text);	// (EA7JRS: the whole message)
+	} else if (type == 4 && n < 4 && confirmed) {	// the text message, 5 characters a block
+		if (txt_have != (1 << n) - 1) txt_have = 0;	// out of order: a block was missed, wait for the next block 0
+		if (txt_have != (1 << n) - 1) return;
+		for (int i = 0; i < 5; i++) txt_new[5 * n + i] = (char)(blk[1 + i] >= 32 && blk[1 + i] < 127 ? blk[1 + i] : ' ');
+		txt_have |= (uint8_t)(1 << n);
+		if (txt_have != 0x0F) return;
+		txt_have = 0;
+		memcpy(dstar.text, txt_new, 20); dstar.text[20] = 0;
+		if (!my_fresh) txt_ready = 1;		// joined late: the inbox waits for this transmission's header
+		else if (inbox_add) inbox_add(IN_DSTAR, dstar.my, dstar.text);	// (EA7JRS: the whole message)
 	}
 }
 #ifdef DSTAR_TEST
@@ -134,7 +156,6 @@ static void voice_bits(int from)
 #endif
 	WX_SYNC(); vq_h++;
 }
-static int confirmed;
 static uint8_t noisy, faded;	// 1.6: voice frames in a row the error correction all but gave up on; the voice stopped by them
 // 1.6: D-STAR's end pattern where the next frame would be, as dstartx sends it (55 55 55 55 C8 7A, least significant
 // bit first: 32 bits of 1010, then 0001 0011 0101 1110); four of the 48 may be wrong
@@ -159,7 +180,7 @@ static int pre(const int8_t *s, int n)
 	uint8_t air[83], h[41]; memset(air, 0, sizeof air);
 	for (int i = 0; i < 660; i++) pl(air, i, s[15 + i] > 0);
 	if (!dstar_header_decode_soft(air, fsk4_rel_of(s) + 15, h)) return 0;	// (each bit's sureness: soft decision)
-	hdr_apply(h); dstar.rf_headers++; dstar.headers++;
+	txt_reset(); hdr_apply(h); dstar.rf_headers++; dstar.headers++;
 	lock_n = fsk4_syncs; chunk = 0; confirmed = 1; noisy = 0; faded = 0;
 	dstar.active = 1; last_t = board_ticks();
 	for (int i = 0; i < 72; i++) pl(sfb, i, s[675 + i] > 0);	// the first voice frame, as frame 21 of a superframe before
@@ -169,7 +190,7 @@ static int pre(const int8_t *s, int n)
 }
 static void frame(const int8_t *s, int n)
 {
-	if (fsk4_syncs != lock_n) { lock_n = fsk4_syncs; chunk = 0; confirmed = 0; noisy = 0; faded = 0; }
+	if (fsk4_syncs != lock_n) { lock_n = fsk4_syncs; chunk = 0; confirmed = 0; noisy = 0; faded = 0; txt_reset(); }
 	// noise matches the 24-symbol sync now and then: nothing plays until a second sync turns up a superframe later
 	// (EA7JRS: a sync found in full, not a weak one where it must be). 1.6: after noise stopped the voice, with the lock
 	// still held, a weak one where it must be brings it back (a full one is slow to come on a poor signal)
@@ -194,7 +215,7 @@ static fsk4_cfg_t cfg = { 5, sync_syms, 24, 672, frame, 0, 0, 0, 0, 3 };	// (EA7
 void dstar_start(void)
 {
 	for (int i = 0; i < 24; i++) sync_syms[i] = (int8_t)(gl(SLOW_SYNC, i) ? 3 : -3);
-	memset(&dstar, 0, sizeof dstar); vq_h = vq_t = 0; slow_have = txt_have = 0; lock_n = fsk4_syncs;
+	memset(&dstar, 0, sizeof dstar); vq_h = vq_t = 0; slow_have = 0; txt_reset(); lock_n = fsk4_syncs;
 	dec_take();
 	fsk4_start(&cfg);
 	fsk4_pre = pre; fsk4_pre_syms = PRE_SYMS;	// (EA7JRS: the radio header before the first sync)
