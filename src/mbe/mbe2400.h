@@ -24,10 +24,12 @@
 
 enum { MBE2400_FRAME_OK = 0, MBE2400_FRAME_SILENCE = 1 };
 
-// What the quantizer predicts the next frame from, the same at both ends: 124 B
+// What the quantizer predicts the next frame from, the same at both ends (120 B), and the decoder's two low cuts
+// (24 B), which mbe2400_state_reset leaves as they are
 typedef struct {
 	mbe_pred_t q;			// the last frame's log amplitudes, model units; lg[0] = lg[1]
-	int32_t gamma;			// the last frame's gain, log2 Q16
+	int32_t lc[5];			// decoder: the low cut's delays, Q12
+	int32_t lct;			// decoder: the moving low cut's corner, as w0
 } mbe2400_state_t;
 
 // the fields <-> the 72-bit frame. Unpacking corrects what the Golay words can and returns MBE2400_ERRS
@@ -51,7 +53,7 @@ int mbe2400_unpack(mbe2400_state_t *s, const uint16_t b[MBE2400_FIELDS], mbe_par
 // energy), advances s as the receiver's dequantizer will, and leaves in p the parameters the receiver reconstructs
 void mbe2400_pack(mbe2400_state_t *s, int b0, mbe_params_t *p, uint16_t b[MBE2400_FIELDS]);
 
-// The decoder: kept state 124 B plus the synthesis core's
+// The decoder: kept state 144 B plus the synthesis core's
 typedef struct {
 	mbe2400_state_t *s;		// kept
 	mbe_params_t *p;		// scratch
