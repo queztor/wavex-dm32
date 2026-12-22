@@ -1410,7 +1410,10 @@ int radio_ptt(int down)
 		}
 		else { char r1[9], r2[9]; int via = ds_route(r1, r2); dstar_tx_invert = saved.x[121] & 1; dstartx_start_via(cs, gw_dstar_ur(), via ? r1 : 0, via ? r2 : 0, "WaveX DM-32"); }
 		gw_once = 0;
-		if (!phy_tx_begin(hz, power_now(), m ? 2400 : 1200, 0x5F, m ? m17tx_chunk : dstartx_chunk, m ? m17tx_pcm : dstartx_pcm)) {
+		// D-STAR asks for 1000 Hz, not GMSK's nominal 1200: the bits go out through the chip's 4FSK pulse filter, which
+		// overshoots on an isolated bit (1.4 kHz at 1200, peaks 2.2 kHz, 6.5 kHz wide). At 1000 the signal is as wide as
+		// a GMSK radio's (5.4 kHz) and an isolated bit sits at 1.2 kHz
+		if (!phy_tx_begin(hz, power_now(), m ? 2400 : 1000, 0x5F, m ? m17tx_chunk : dstartx_chunk, m ? m17tx_pcm : dstartx_pcm)) {
 			why = rf_tx_why(radio_tx_hz(), digital_now());
 			tune();
 			return 0;
