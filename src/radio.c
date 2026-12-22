@@ -1397,7 +1397,7 @@ int radio_ptt(int down)
 	if (digital_now() == 7 || digital_now() == 8) {	// M17 (Codec 2) / D-STAR (2400 MBE): our own codecs, the physical layer
 		if (!saved.call[0]) { why = "Set your callsign (APRS app)"; return 0; }
 		voice_stop();
-		char cs[12]; int i = 0; for (; i < 9 && saved.call[i]; i++) cs[i] = saved.call[i]; cs[i] = 0;
+		char cs[16]; int i = 0; for (; i < 9 && saved.call[i]; i++) cs[i] = saved.call[i]; cs[i] = 0;
 		int m = digital_now() == 7;
 		int can = dch() ? chm_can(dch()) : -1;	// 1.7: the channel's CAN, else the radio's
 		if (m) {
@@ -1408,7 +1408,12 @@ int radio_ptt(int down)
 			}
 			m17tx_start(cs, gw_m17_dst(), (uint8_t)(can >= 0 ? can : saved.x[120] & 15));
 		}
-		else { char r1[9], r2[9]; int via = ds_route(r1, r2); dstar_tx_invert = saved.x[121] & 1; dstartx_start_via(cs, gw_dstar_ur(), via ? r1 : 0, via ? r2 : 0, "WaveX DM-32"); }
+		else {
+			// MY's suffix, the four characters D-STAR radios show after the callsign ("N0CALL/DM32"): the radio's
+			// model, as other makes send theirs, unless the callsign was typed with one of its own ("N0CALL P")
+			int sp = 0; for (int k = 0; k < i; k++) sp |= cs[k] == ' ';
+			if (!sp) memcpy(cs + i, " DM32", 6);
+			char r1[9], r2[9]; int via = ds_route(r1, r2); dstar_tx_invert = saved.x[121] & 1; dstartx_start_via(cs, gw_dstar_ur(), via ? r1 : 0, via ? r2 : 0, "WaveX DM-32"); }
 		gw_once = 0;
 		if (!phy_tx_begin(hz, power_now(), m ? 2400 : 1200, 0x5F, m ? m17tx_chunk : dstartx_chunk, m ? m17tx_pcm : dstartx_pcm)) {
 			why = rf_tx_why(radio_tx_hz(), digital_now());
